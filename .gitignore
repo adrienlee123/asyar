@@ -57,3 +57,4 @@ pr-draft*
 .agents/*
 !.agents/skills/
 !.agents/rules/
+.workbuddy/

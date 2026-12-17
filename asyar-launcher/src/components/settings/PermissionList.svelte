@@ -3,10 +3,12 @@
   import { describePermission } from '../../services/extension/permissionCatalog';
   import { describeSecretRefs } from '../../services/extension/secretRefDisplay';
 
-  let { permissions, permissionArgs = {} } = $props<{
+  interface Props {
     permissions: string[];
     permissionArgs?: Record<string, unknown>;
-  }>();
+  }
+
+  let { permissions, permissionArgs = {} }: Props = $props();
 
   function argsFor(permission: string): { chips: string[] | null; json: string | null } {
     const value = permissionArgs?.[permission];

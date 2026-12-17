@@ -36,6 +36,8 @@ pub fn normalize_engine(engine: &str) -> &str {
         "openai"
     } else if engine.starts_with("anthropic") || engine.starts_with("claude") {
         "claude"
+    } else if engine.starts_with("opencode") {
+        "opencode"
     } else {
         engine
     }
@@ -85,6 +87,19 @@ pub fn cli_candidates(engine: &str) -> Vec<PathBuf> {
             }
             candidates.push(PathBuf::from("/opt/homebrew/bin/claude"));
             candidates.push(PathBuf::from("/usr/local/bin/claude"));
+        }
+        "opencode" => {
+            if let Some(ref h) = home {
+                candidates.push(h.join(".opencode/bin/opencode"));
+                candidates.push(h.join(".local/bin/opencode"));
+                #[cfg(windows)]
+                {
+                    candidates.push(h.join(".opencode/bin/opencode.exe"));
+                    candidates.push(h.join("AppData/Roaming/npm/opencode.cmd"));
+                }
+            }
+            candidates.push(PathBuf::from("/opt/homebrew/bin/opencode"));
+            candidates.push(PathBuf::from("/usr/local/bin/opencode"));
         }
         _ => {}
     }
@@ -171,6 +186,7 @@ pub async fn check_cli_status_in(
             "google" => "Google Antigravity (agy)",
             "openai" => "OpenAI Codex (codex)",
             "claude" => "Claude Code (claude)",
+            "opencode" => "OpenCode (opencode)",
             other => other,
         };
         return CliStatus {
@@ -284,10 +300,14 @@ pub fn build_cli_prompt(messages: &[ChatMessage], params: &ChatParams) -> String
 }
 
 /// Per-run parser state for engines whose stream repeats content (Claude Code emits
-/// text deltas and then the same text again in the completed `assistant` message).
+/// text deltas and then the same text again in the completed `assistant` message;
+/// OpenCode re-sends full text-part snapshots as a part grows).
 #[derive(Debug, Default)]
 pub struct CliStreamState {
     claude_message_streamed: bool,
+    /// OpenCode: tracks how much of each text part (`part.id` -> chars emitted) has
+    /// already been streamed, so repeated snapshots only emit the new suffix.
+    opencode_part_offsets: std::collections::HashMap<String, usize>,
 }
 
 /// Parses a single line of stdout from a CLI process into stream event payloads.
@@ -491,6 +511,57 @@ pub fn parse_cli_stream_line_stateful(
                         })
                         .unwrap_or_else(|| "Claude Code reported an error".to_string());
                     events.push(ChatStreamEventPayload::Error { error });
+                }
+                _ => {}
+            }
+        }
+        "opencode" => {
+            // `opencode run --format json` NDJSON shapes (verified against v2.4.3):
+            //   {"type":"step_start","part":{...}}                              -> ignore
+            //   {"type":"retry","error":{"message":"..."}}                      -> ignore (transient)
+            //   {"type":"text","part":{"id":"prt_x","type":"text","text":"Hi"}} -> token
+            //   {"type":"step_finish","part":{...}}                             -> ignore
+            //   {"type":"error","error":{"type":...,"message":"..."}}           -> error
+            // Text lines are full part snapshots: track per-part offsets and only
+            // emit the suffix that has not been streamed yet.
+            match val.get("type").and_then(|t| t.as_str()) {
+                Some("text") => {
+                    let part = val.get("part");
+                    let text = part
+                        .and_then(|p| p.get("text"))
+                        .and_then(|t| t.as_str())
+                        .unwrap_or_default();
+                    let part_id = part
+                        .and_then(|p| p.get("id"))
+                        .and_then(|i| i.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    let emitted = state
+                        .opencode_part_offsets
+                        .get(&part_id)
+                        .copied()
+                        .unwrap_or(0)
+                        .min(text.len());
+                    state
+                        .opencode_part_offsets
+                        .insert(part_id.clone(), text.len());
+                    if let Some(suffix) = text.get(emitted..) {
+                        if !suffix.is_empty() {
+                            events.push(ChatStreamEventPayload::Token {
+                                token: suffix.to_string(),
+                            });
+                        }
+                    }
+                }
+                Some("error") => {
+                    let message = val
+                        .get("error")
+                        .and_then(|e| e.get("message"))
+                        .and_then(|m| m.as_str())
+                        .filter(|m| !m.trim().is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| "OpenCode reported an error".to_string());
+                    events.push(ChatStreamEventPayload::Error { error: message });
                 }
                 _ => {}
             }
@@ -846,6 +917,75 @@ pub fn build_claude_command(
     cmd
 }
 
+/// Name of the locked-down primary agent Asyar defines for OpenCode runs.
+pub const OPENCODE_AGENT_NAME: &str = "asyar-ask";
+
+/// Project-scope config written into the CLI workspace for every OpenCode run.
+///
+/// OpenCode merges `opencode.json` from the current directory (highest project
+/// precedence), so placing it in Asyar's own `cli-workspace` locks the run down
+/// without touching the user's global OpenCode config: every mutating capability
+/// (shell, file edit, web fetch, subagents) is denied by permission policy AND
+/// disabled on the agent itself.
+pub const OPENCODE_WORKSPACE_CONFIG: &str = r#"{"$schema":"https://opencode.ai/config.json","permission":{"edit":"deny","bash":"deny","webfetch":"deny"},"agent":{"asyar-ask":{"mode":"primary","description":"Answer questions for Asyar without tools","tools":{"write":false,"edit":false,"bash":false,"webfetch":false,"task":false}}}}"#;
+
+/// Ensures Asyar's deny-all `opencode.json` exists in the CLI workspace, rewriting
+/// it when its content drifted (e.g. after an Asyar update tightens the policy).
+pub fn ensure_opencode_config(workspace_dir: &Path) -> Result<PathBuf, AppError> {
+    let config_path = workspace_dir.join("opencode.json");
+    let stale = std::fs::read_to_string(&config_path)
+        .map(|existing| existing.trim() != OPENCODE_WORKSPACE_CONFIG)
+        .unwrap_or(true);
+    if stale {
+        std::fs::write(&config_path, OPENCODE_WORKSPACE_CONFIG).map_err(|e| {
+            AppError::Other(format!(
+                "Failed to write OpenCode workspace config at {config_path:?}: {e}"
+            ))
+        })?;
+    }
+    Ok(config_path)
+}
+
+/// Builds the argument list for a non-interactive `opencode` run.
+///
+/// `--standalone` avoids depending on the user's background OpenCode service state,
+/// and `--format json` yields NDJSON events parsed by [`parse_cli_stream_line_stateful`].
+pub fn opencode_cli_args(prompt: &str, model: &str) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "run",
+        "--standalone",
+        "--format",
+        "json",
+        "--agent",
+        OPENCODE_AGENT_NAME,
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+
+    let model = model.trim();
+    if !model.is_empty() {
+        args.push("-m".into());
+        args.push(model.into());
+    }
+
+    args.push(prompt.into());
+    args
+}
+
+/// Builds the Tokio `Command` to spawn OpenCode CLI with the given settings.
+pub fn build_opencode_command(
+    bin_path: &Path,
+    prompt: &str,
+    model: &str,
+    workspace_dir: &Path,
+) -> Command {
+    let mut cmd = Command::new(bin_path);
+    cmd.current_dir(workspace_dir);
+    cmd.args(opencode_cli_args(prompt, model));
+    cmd
+}
+
 /// Picks the message reported when a CLI process exits non-zero. Claude Code writes its
 /// failures (e.g. an expired login) to stdout as JSON and leaves stderr empty, so the error
 /// already seen on the stream beats a bare exit code.
@@ -937,6 +1077,13 @@ where
                 &allowed_refs,
                 workspace_dir,
             )
+        }
+        "opencode" => {
+            // OpenCode runs are ask-only: every tool is dropped and the workspace-scoped
+            // deny-all config keeps the CLI from editing files, running shell, or fetching.
+            let _ = filter_cli_builtin_tools(engine_type, params.tools.as_deref().unwrap_or(&[]));
+            ensure_opencode_config(workspace_dir)?;
+            build_opencode_command(&bin_path, &prompt, params.model_id.trim(), workspace_dir)
         }
         _ => {
             let mut cmd = Command::new(&bin_path);
@@ -1118,6 +1265,151 @@ mod tests {
         assert!(candidates
             .iter()
             .any(|p| p.ends_with(".local/bin/claude.exe")));
+    }
+
+    #[test]
+    fn test_normalize_engine_opencode() {
+        assert_eq!(normalize_engine("opencode"), "opencode");
+        assert_eq!(normalize_engine("opencode_9f2a11bb"), "opencode");
+    }
+
+    #[test]
+    fn test_cli_candidates_include_opencode_install_locations() {
+        let candidates = cli_candidates("opencode");
+        assert!(candidates
+            .iter()
+            .any(|p| p.ends_with(".opencode/bin/opencode")));
+        assert!(candidates
+            .iter()
+            .any(|p| p.ends_with("homebrew/bin/opencode")));
+        assert!(!candidates.is_empty());
+    }
+
+    /// Feeds lines captured from a real `opencode run --standalone --format json` run
+    /// through the stateful parser.
+    fn run_opencode_stream(lines: &[&str]) -> Vec<ChatStreamEventPayload> {
+        let mut state = CliStreamState::default();
+        lines
+            .iter()
+            .flat_map(|l| parse_cli_stream_line_stateful("opencode", l, &mut state))
+            .collect()
+    }
+
+    #[test]
+    fn test_parse_opencode_stream_text_snapshot() {
+        let events = run_opencode_stream(&[
+            r#"{"type":"step_start","timestamp":1,"part":{"id":"prt_1","type":"step-start"}}"#,
+            r#"{"type":"text","timestamp":2,"part":{"id":"prt_2","type":"text","text":"pong"}}"#,
+            r#"{"type":"step_finish","timestamp":3,"part":{"id":"prt_3","type":"step-finish","reason":"stop","cost":0}}"#,
+        ]);
+        assert_eq!(token_text(&events), "pong");
+    }
+
+    #[test]
+    fn test_parse_opencode_stream_dedupes_part_snapshots() {
+        // Successive snapshots of the same growing part must only emit the new suffix.
+        let events = run_opencode_stream(&[
+            r#"{"type":"text","part":{"id":"prt_9","type":"text","text":"Hel"}}"#,
+            r#"{"type":"text","part":{"id":"prt_9","type":"text","text":"Hello"}}"#,
+            r#"{"type":"text","part":{"id":"prt_9","type":"text","text":"Hello, world"}}"#,
+        ]);
+        assert_eq!(token_text(&events), "Hello, world");
+    }
+
+    #[test]
+    fn test_parse_opencode_stream_separate_parts_concatenate() {
+        let events = run_opencode_stream(&[
+            r#"{"type":"text","part":{"id":"prt_a","type":"text","text":"One"}}"#,
+            r#"{"type":"text","part":{"id":"prt_b","type":"text","text":"Two"}}"#,
+        ]);
+        assert_eq!(token_text(&events), "OneTwo");
+    }
+
+    #[test]
+    fn test_parse_opencode_stream_retry_is_ignored() {
+        let events = run_opencode_stream(&[
+            r#"{"type":"retry","attempt":2,"error":{"type":"provider.transport","message":"ECONNREFUSED: Unable to connect."}}"#,
+            r#"{"type":"text","part":{"id":"prt_c","type":"text","text":"ok"}}"#,
+        ]);
+        assert_eq!(token_text(&events), "ok");
+        assert!(events
+            .iter()
+            .all(|e| !matches!(e, ChatStreamEventPayload::Error { .. })));
+    }
+
+    #[test]
+    fn test_parse_opencode_stream_error_payload() {
+        let events = run_opencode_stream(&[
+            r#"{"type":"error","error":{"type":"provider.invalid-request","message":"Upstream request failed: Model is unavailable.","status":400}}"#,
+        ]);
+        assert_eq!(events.len(), 1);
+        match &events[0] {
+            ChatStreamEventPayload::Error { error } => {
+                assert_eq!(error, "Upstream request failed: Model is unavailable.")
+            }
+            _ => panic!("Expected error event"),
+        }
+    }
+
+    #[test]
+    fn test_opencode_cli_args_and_config() {
+        let args = opencode_cli_args("What is 2+2?", "opencode/hy4-flash-free");
+        assert_eq!(
+            args,
+            vec![
+                "run",
+                "--standalone",
+                "--format",
+                "json",
+                "--agent",
+                OPENCODE_AGENT_NAME,
+                "-m",
+                "opencode/hy4-flash-free",
+                "What is 2+2?",
+            ]
+        );
+
+        // Empty model must omit -m so OpenCode uses its own default.
+        let args_no_model = opencode_cli_args("hi", "  ");
+        assert!(!args_no_model.iter().any(|a| a == "-m"));
+
+        // Args always run through the locked-down agent.
+        assert!(args.contains(&OPENCODE_AGENT_NAME.to_string()));
+    }
+
+    #[test]
+    fn test_ensure_opencode_config_writes_deny_all_policy() {
+        let dir = std::env::temp_dir().join(format!("asyar-oc-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let path = ensure_opencode_config(&dir).unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(written, OPENCODE_WORKSPACE_CONFIG);
+        assert!(written.contains("\"bash\":\"deny\""));
+        assert!(written.contains("\"edit\":\"deny\""));
+        assert!(written.contains("\"webfetch\":\"deny\""));
+        assert!(written.contains(OPENCODE_AGENT_NAME));
+
+        // Rewriting with unchanged content is a no-op; drifted content is overwritten.
+        std::fs::write(&path, "{}").unwrap();
+        ensure_opencode_config(&dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            OPENCODE_WORKSPACE_CONFIG
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_dropped_cli_tools_opencode_drops_everything() {
+        let tools = vec![crate::ai::types::ToolDefinition {
+            name: "builtin:calculator".into(),
+            description: String::new(),
+            parameters: serde_json::Value::Null,
+        }];
+        assert_eq!(dropped_cli_tools("opencode", &tools).len(), 1);
     }
 
     fn token_text(events: &[ChatStreamEventPayload]) -> String {

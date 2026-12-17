@@ -566,6 +566,7 @@
       "tagline_openai": "نماذج GPT · مفتاح API أو Codex CLI",
       "tagline_anthropic": "نماذج Claude · مفتاح API أو Claude Code",
       "tagline_google": "نماذج Gemini · مفتاح API أو Antigravity CLI",
+      "tagline_opencode": "نماذج مجانية · OpenCode CLI",
       "tagline_ollama": "شغّل النماذج محليًا وبخصوصية",
       "tagline_openrouter": "مئات النماذج بمفتاح واحد",
       "tagline_custom": "أي نقطة نهاية متوافقة مع OpenAI",

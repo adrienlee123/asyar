@@ -291,12 +291,13 @@ describe('AgentsExtension', () => {
   });
 
   describe('"Ask AI" command', () => {
-    it('opens an empty chat even when root search handed it a query', async () => {
-      // "ask" / an alias / a typo was only used to find the command; sending
-      // it to the model as a message is the bug. Tab is the explicit route.
+    it('passes the root search query through to the chat', async () => {
+      // The query typed into the launcher is the user's actual question;
+      // dropping it and reopening an empty chat forced re-typing. The tab
+      // route stays non-continuing (fresh thread per ask).
       await agentsExtension.executeCommand('ask', { query: 'ask' });
 
-      expect(openAgentForTab).toHaveBeenCalledWith('agent-1', '', false);
+      expect(openAgentForTab).toHaveBeenCalledWith('agent-1', 'ask', false);
     });
   });
 

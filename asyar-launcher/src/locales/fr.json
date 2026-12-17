@@ -566,6 +566,7 @@
       "tagline_openai": "Modèles GPT · clé API ou Codex CLI",
       "tagline_anthropic": "Modèles Claude · clé API ou Claude Code",
       "tagline_google": "Modèles Gemini · clé API ou Antigravity CLI",
+      "tagline_opencode": "Modèles gratuits · CLI OpenCode",
       "tagline_ollama": "Modèles locaux et privés",
       "tagline_openrouter": "Des centaines de modèles avec une seule clé",
       "tagline_custom": "Tout point d'accès compatible OpenAI",

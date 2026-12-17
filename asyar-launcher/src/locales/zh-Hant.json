@@ -566,6 +566,7 @@
       "tagline_openai": "GPT 模型 · API 金鑰或 Codex CLI",
       "tagline_anthropic": "Claude 模型 · API 金鑰或 Claude Code",
       "tagline_google": "Gemini 模型 · API 金鑰或 Antigravity CLI",
+      "tagline_opencode": "免費模型 · OpenCode CLI",
       "tagline_ollama": "在本機私密執行模型",
       "tagline_openrouter": "一把金鑰，數百個模型",
       "tagline_custom": "任何 OpenAI 相容端點",

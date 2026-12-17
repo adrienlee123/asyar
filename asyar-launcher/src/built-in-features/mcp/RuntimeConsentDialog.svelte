@@ -3,11 +3,13 @@
   import Button from '../../components/base/Button.svelte';
   import { t } from '../../services/i18n';
 
-  let { name, sizeBytes, onDecide } = $props<{
+  interface Props {
     name: string;
     sizeBytes: number;
     onDecide: (approved: boolean) => void;
-  }>();
+  }
+
+  let { name, sizeBytes, onDecide }: Props = $props();
 
   const sizeLabel = $derived(formatBytes(sizeBytes));
 

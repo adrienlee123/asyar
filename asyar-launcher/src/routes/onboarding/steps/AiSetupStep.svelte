@@ -6,7 +6,7 @@
   import { settingsService } from '../../../services/settings/settingsService.svelte';
   import { feedbackService } from '../../../services/feedback/feedbackService.svelte';
   import { onboardingNav } from '../onboardingNav.svelte';
-  import { aiCheckCliStatus } from '../../../lib/ipc/commands';
+  import { aiCheckCliStatus, aiListModels } from '../../../lib/ipc/commands';
   import type { CliStatus } from '../../../bindings';
   import { Button, Card, ShortcutRecorder } from '../../../components';
   import { t } from '../../../services/i18n';
@@ -55,6 +55,16 @@
       fallbackModel: 'sonnet',
       icon: '✳',
     },
+    {
+      // Free model ids rotate frequently, so the model is resolved at connect
+      // time via the CLI's live model list instead of a hardcoded id.
+      id: 'opencode',
+      name: 'OpenCode CLI',
+      binary: 'opencode',
+      defaultModel: '',
+      fallbackModel: '',
+      icon: '▣',
+    },
   ] as const;
 
   const detectedEntries = $derived(CLI_SPECS.filter((spec) => cliResults[spec.id]?.installed));
@@ -71,17 +81,24 @@
   async function checkAllClis() {
     scanning = true;
     try {
-      const [openaiStatus, googleStatus, anthropicStatus] = await Promise.all([
+      const [openaiStatus, googleStatus, anthropicStatus, opencodeStatus] = await Promise.all([
         aiCheckCliStatus('openai').catch(() => CLI_STATUS_UNAVAILABLE),
         aiCheckCliStatus('google').catch(() => CLI_STATUS_UNAVAILABLE),
         aiCheckCliStatus('anthropic').catch(() => CLI_STATUS_UNAVAILABLE),
+        aiCheckCliStatus('opencode').catch(() => CLI_STATUS_UNAVAILABLE),
       ]);
       cliResults = {
         openai: openaiStatus,
         google: googleStatus,
         anthropic: anthropicStatus,
+        opencode: opencodeStatus,
       };
-      if (!openaiStatus.installed && !googleStatus.installed && !anthropicStatus.installed) {
+      if (
+        !openaiStatus.installed &&
+        !googleStatus.installed &&
+        !anthropicStatus.installed &&
+        !opencodeStatus.installed
+      ) {
         showManual = true;
       }
     } finally {
@@ -93,7 +110,24 @@
     connecting = spec.id;
     try {
       const status = cliResults[spec.id];
-      await connectCliProvider(spec, status ?? { path: null });
+      let modelId: string = spec.defaultModel;
+      if (spec.id === 'opencode') {
+        // Free model ids rotate; pick the first live one from the CLI's own list.
+        try {
+          const models = await aiListModels('opencode', {
+            enabled: true,
+            providerType: 'opencode',
+            connectionMode: 'cli',
+            ...(status?.path ? { cliBinaryPath: status.path } : {}),
+          });
+          modelId = models[0]?.id ?? modelId;
+        } catch {
+          // Fall through with the empty model so OpenCode picks its default.
+        }
+      }
+      const resolvedSpec: { id: string; defaultModel: string } =
+        modelId === spec.defaultModel ? spec : { id: spec.id, defaultModel: modelId };
+      await connectCliProvider(resolvedSpec, status ?? { path: null });
 
       await onboardingService.completeAi();
     } catch (err) {

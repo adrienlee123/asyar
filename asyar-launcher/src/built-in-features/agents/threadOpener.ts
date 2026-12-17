@@ -8,6 +8,18 @@ export function registerAgentSubmitHandler(handler: SubmitHandler): void {
   submitHandler = handler;
 }
 
+/**
+ * Submit `query` to `agentId`'s active thread, mirroring what typing in the
+ * search bar does once the chat view is open. No-op when the view navigation
+ * raced (another agent took over) or no submit handler is registered yet.
+ */
+export async function submitQueryToAgent(agentId: string, query: string): Promise<void> {
+  const text = query.trim();
+  if (!text || !submitHandler) return;
+  if (agentsManager.currentAgentId !== agentId) return;
+  await submitHandler(text);
+}
+
 export async function openAgentForTab(
   agentId: string | null,
   initialQuery: string,

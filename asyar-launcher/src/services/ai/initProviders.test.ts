@@ -18,9 +18,9 @@ describe('initProviders', () => {
     );
   });
 
-  it('registers exactly 6 provider plugins', () => {
+  it('registers exactly 7 provider plugins', () => {
     initProviders();
-    expect(providerRegistry.list()).toHaveLength(6);
+    expect(providerRegistry.list()).toHaveLength(7);
   });
 
   it('registers the correct provider ids', () => {
@@ -29,15 +29,25 @@ describe('initProviders', () => {
     expect(ids).toContain('openai');
     expect(ids).toContain('anthropic');
     expect(ids).toContain('google');
+    expect(ids).toContain('opencode');
     expect(ids).toContain('ollama');
     expect(ids).toContain('openrouter');
     expect(ids).toContain('custom');
   });
 
-  it('is idempotent — calling twice still yields exactly 6 plugins', () => {
+  it('registers OpenCode as a key-free CLI provider', () => {
+    initProviders();
+    const opencode = providerRegistry.list().find((p) => p.id === 'opencode');
+    expect(opencode).toBeDefined();
+    expect(opencode?.requiresApiKey).toBe(false);
+    expect(opencode?.supportsCliMode).toBe(true);
+    expect(opencode?.cliName).toContain('opencode');
+  });
+
+  it('is idempotent — calling twice still yields exactly 7 plugins', () => {
     initProviders();
     initProviders();
-    expect(providerRegistry.list()).toHaveLength(6);
+    expect(providerRegistry.list()).toHaveLength(7);
   });
 
   it('delegates model discovery to Rust', async () => {

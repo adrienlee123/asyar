@@ -2,6 +2,7 @@ import { getCurrentAgentService } from './agentService.svelte';
 import { agentsManager } from './agentsManager.svelte';
 import { viewManager } from '../../services/extension/viewManager.svelte';
 import { dispatchSilentAgentCommand } from './silentDispatch';
+import { submitQueryToAgent } from './threadOpener';
 import type { BuiltinDispatchResult } from '../../services/extension/builtinDynamicDispatchers';
 
 /**
@@ -10,7 +11,9 @@ import type { BuiltinDispatchResult } from '../../services/extension/builtinDyna
  *
  * Routing:
  *  - `agent.silent === false` → open the chat view (default, unchanged
- *    flow).
+ *    flow). Typed search text rides along as `query` and is submitted as
+ *    the first message, so "Asyar Assistant + question → Enter" asks
+ *    directly instead of opening an empty chat.
  *  - `agent.silent === true`  → hand off to `dispatchSilentAgentCommand`
  *    which runs the agent headlessly and applies its `outputAction` to
  *    the result. The launcher window stays closed; `agentsManager` and
@@ -19,7 +22,7 @@ import type { BuiltinDispatchResult } from '../../services/extension/builtinDyna
  */
 export async function dispatchAgentCommand(
   dynamicId: string,
-  _args?: unknown,
+  args?: Record<string, unknown>,
 ): Promise<void | BuiltinDispatchResult> {
   const service = getCurrentAgentService();
   const agent = service.getById(dynamicId);
@@ -36,5 +39,7 @@ export async function dispatchAgentCommand(
   const threads = await service.listThreads(agent.id);
   agentsManager.currentThreadId = threads[0]?.id ?? null;
   viewManager.navigateToView('agents/AgentChatView');
+  const query = typeof args?.query === 'string' ? args.query : '';
+  await submitQueryToAgent(agent.id, query);
   return { type: 'view', viewPath: 'agents/AgentChatView' };
 }

@@ -295,6 +295,32 @@
   }
 
   /**
+   * Delete a thread from the sidebar. Selection falls to the next remaining
+   * thread when the deleted one was selected; a mid-send delete is ignored
+   * (the Cancel Run action is the way out while streaming).
+   */
+  async function onDeleteThread(threadId: string) {
+    if (agentsManager.sending) return;
+    const agentId = agentsManager.currentAgentId;
+    if (!agentId) return;
+    const wasSelected = selectedThreadId === threadId;
+    try {
+      await agentService.deleteThread(threadId);
+    } catch (err) {
+      logService.warn(`[agents] delete-thread failed: ${err}`);
+      return;
+    }
+    if (agentsManager.currentAgentId !== agentId) return;
+    const remaining = threads.filter((t) => t.id !== threadId);
+    threads = remaining;
+    agentsManager.rememberThreads(agentId, remaining);
+    agentsManager.threadsVersion += 1;
+    if (wasSelected && agentsManager.currentThreadId === threadId) {
+      agentsManager.currentThreadId = remaining[0]?.id ?? null;
+    }
+  }
+
+  /**
    * Move thread selection up or down. Wrapping is disabled — top/bottom of
    * the list is a hard stop so the user can tell visually when they're at
    * an edge.
@@ -431,6 +457,19 @@
                 <Icon name="pin" size={13} />
               </span>
             {/if}
+            <IconButton
+              size="sm"
+              variant="ghost"
+              ariaLabel={t('features.agents.act.delete_thread')}
+              title={t('features.agents.act.delete_thread')}
+              class="thread-delete-button"
+              onclick={(e) => {
+                e.stopPropagation();
+                void onDeleteThread(thread.id);
+              }}
+            >
+              <Icon name="trash" size={13} />
+            </IconButton>
           {/snippet}
         </LauncherListRow>
       {/snippet}
@@ -601,6 +640,19 @@
   }
   .pin-badge {
     color: var(--accent-primary);
+  }
+  .thread-delete-button {
+    opacity: 0;
+    transition: opacity 120ms ease;
+    color: var(--text-secondary);
+  }
+  :global(.result-item:hover) .thread-delete-button,
+  :global(.result-item.selected-result) .thread-delete-button,
+  .thread-delete-button:focus-visible {
+    opacity: 1;
+  }
+  .thread-delete-button:hover {
+    color: var(--accent-danger);
   }
   .chat-notice-container {
     padding: var(--space-3) var(--space-6) 0;

@@ -43,6 +43,14 @@ const PROVIDERS: IProviderPlugin[] = [
     reasoningEfforts: ['minimal', 'low', 'medium', 'high'],
   }),
   descriptor({
+    id: 'opencode',
+    name: 'OpenCode',
+    requiresApiKey: false,
+    requiresBaseUrl: false,
+    supportsCliMode: true,
+    cliName: 'OpenCode CLI (opencode)',
+  }),
+  descriptor({
     id: 'ollama',
     name: 'Ollama (local)',
     requiresApiKey: false,

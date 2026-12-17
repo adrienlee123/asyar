@@ -575,6 +575,51 @@ pub async fn list_models(
                     }
                 }
             }
+        } else if normalized == "opencode" {
+            if let Some(bin) =
+                crate::ai::cli::resolve_cli_binary(engine_type, config.cli_binary_path.as_deref())
+            {
+                let mut models_cmd = tokio::process::Command::new(&bin);
+                models_cmd.arg("models");
+                crate::ai::cli::hide_console_window(&mut models_cmd);
+                if let Ok(output) =
+                    tokio::time::timeout(std::time::Duration::from_secs(15), models_cmd.output())
+                        .await
+                        .unwrap_or(Err(std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "opencode models timed out",
+                        )))
+                {
+                    if output.status.success() {
+                        let text = String::from_utf8_lossy(&output.stdout);
+                        let models: Vec<ModelInfo> = text
+                            .lines()
+                            .filter_map(|line| {
+                                let id = line.trim();
+                                // Free-tier models carry a "-free" suffix; paid Zen
+                                // models (e.g. "opencode/big-pickle") are excluded so
+                                // Asyar never silently spends the user's credits.
+                                if id.is_empty()
+                                    || !id.starts_with("opencode/")
+                                    || !id.ends_with("-free")
+                                {
+                                    return None;
+                                }
+                                let raw = id.strip_prefix("opencode/").unwrap_or(id);
+                                let label = raw.trim_end_matches("-free").replace('-', " ");
+                                Some(ModelInfo {
+                                    id: id.to_string(),
+                                    label,
+                                    reasoning_efforts: None,
+                                })
+                            })
+                            .collect();
+                        if !models.is_empty() {
+                            return Ok(models);
+                        }
+                    }
+                }
+            }
         }
         return Ok(cli_models(engine_type));
     }

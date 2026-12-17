@@ -4,10 +4,12 @@
   import type { MissingRuntime } from '../../../lib/ipc/extensionBuilderCommands';
   import { t } from '../../../services/i18n';
 
-  let { runtimes, onDecide } = $props<{
+  interface Props {
     runtimes: MissingRuntime[];
     onDecide: (approved: boolean) => void;
-  }>();
+  }
+
+  let { runtimes, onDecide }: Props = $props();
 
   const totalBytes = $derived(
     runtimes.reduce((sum: number, r: MissingRuntime) => sum + r.sizeBytes, 0),

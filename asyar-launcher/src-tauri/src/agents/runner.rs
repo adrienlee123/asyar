@@ -658,7 +658,7 @@ pub(crate) fn resolve_provider_config(
     let is_extension = crate::storage::ai_credentials::is_extension_ai_provider(provider_id);
     if !matches!(
         engine_type,
-        "openai" | "anthropic" | "google" | "ollama" | "openrouter" | "custom"
+        "openai" | "anthropic" | "google" | "ollama" | "openrouter" | "custom" | "opencode"
     ) && !is_extension
     {
         return Err(AppError::Validation(format!(
@@ -667,7 +667,7 @@ pub(crate) fn resolve_provider_config(
     }
     let is_cli = config.connection_mode.as_deref() == Some("cli");
     if is_cli {
-        if !matches!(engine_type, "google" | "openai" | "anthropic") {
+        if !matches!(engine_type, "google" | "openai" | "anthropic" | "opencode") {
             return Err(AppError::Validation(format!(
                 "CLI mode is not supported for provider '{provider_id}'"
             )));
@@ -1100,7 +1100,7 @@ fn cli_dropped_tool_names(
         .provider_type
         .as_deref()
         .unwrap_or(&agent.provider_id);
-    if !matches!(engine_type, "google" | "openai" | "anthropic") {
+    if !matches!(engine_type, "google" | "openai" | "anthropic" | "opencode") {
         return None;
     }
     let (tool_definitions, wire_to_fqid) = resolve_tools(agent, registry).ok()?;

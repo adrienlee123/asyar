@@ -30,3 +30,6 @@ asyar-launcher/src-tauri/gen/
 
 .remember/
 .codegraph/
+
+# Local agent workspace data — never committed, never linted
+.workbuddy/

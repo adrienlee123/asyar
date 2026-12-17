@@ -1,7 +1,7 @@
 // ─── Shared Types ─────────────────────────────────────────────────────────────
 
 export type BuiltinProviderId =
-  'openai' | 'anthropic' | 'google' | 'ollama' | 'openrouter' | 'custom';
+  'openai' | 'anthropic' | 'google' | 'opencode' | 'ollama' | 'openrouter' | 'custom';
 export type ProviderId = BuiltinProviderId | `ext:${string}:${string}` | (string & {});
 export type OpenAIApiMode = 'responses' | 'chat-completions';
 export type ReasoningEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
